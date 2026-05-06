@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Game Mobil Melaju</title>
+    <!-- Menggunakan Tailwind CSS dari CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Mencegah highlight teks dan scroll saat bermain di mobile */
+        body {
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+            overflow: hidden;
+            background-color: #111827; /* Tailwind gray-900 */
+        }
+        
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        canvas {
+            background-color: #374151; /* Warna aspal */
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+            /* Mempertahankan rasio aspek dan memastikannya pas di layar */
+            max-width: 100%;
+            max-height: 100%;
+            object-fit: contain;
+        }
+    </style>
+</head>
+<body class="text-white font-sans antialiased">
+
+    <div id="game-container">
+        <!-- Canvas untuk Game -->
+        <canvas id="gameCanvas" width="400" height="700"></canvas>
+
+        <!-- Lapisan UI (Menu, Skor, Game Over) -->
+        <div id="ui-layer" class="absolute inset-0 flex flex-col justify-between items-center py-8 pointer-events-none">
+            
+            <!-- Skor (Selalu tampil saat main) -->
+            <div id="score-board" class="hidden text-3xl font-bold bg-black/50 px-6 py-2 rounded-full border border-gray-600 backdrop-blur-sm shadow-lg">
+                Skor: <span id="score-value">0</span>
+            </div>
+
+            <!-- Menu Utama -->
+            <div id="start-menu" class="absolute inset-0 flex flex-col justify-center items-center bg-gray-900/80 backdrop-blur-sm pointer-events-auto transition-opacity duration-300">
+                <h1 class="text-5xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-purple-500 mb-2 drop-shadow-lg text-center">Mobil Melaju</h1>
+                <p class="text-gray-300 mb-8 text-center px-4 max-w-sm">Hindari rintangan mobil lain!<br><br><span class="text-sm bg-gray-800 px-3 py-1 rounded-md">Desktop: Panah ⬅️ ➡️</span> <br><span class="text-sm bg-gray-800 px-3 py-1 rounded-md mt-2 inline-block">Mobile: Sentuh Kiri / Kanan</span></p>
+                <button id="start-btn" class="bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 px-8 rounded-full text-xl transition-transform transform hover:scale-105 shadow-[0_0_15px_rgba(37,99,235,0.5)]">
+                    Mulai Main
+                </button>
+            </div>
+
+            <!-- Menu Game Over -->
+            <div id="game-over-menu" class="hidden absolute inset-0 flex flex-col justify-center items-center bg-red-900/90 backdrop-blur-sm pointer-events-auto transition-opacity duration-300">
+                <h2 class="text-5xl font-black text-white mb-2 drop-shadow-[0_0_10px_rgba(0,0,0,0.8)]">TABRAKAN!</h2>
+                <p class="text-xl text-red-200 mb-6">Skor Akhir Anda: <span id="final-score" class="font-bold text-3xl text-white">0</span></p>
+                <button id="restart-btn" class="bg-white text-red-900 hover:bg-gray-200 font-bold py-3 px-8 rounded-full text-xl transition-transform transform hover:scale-105 shadow-lg">
+                    Coba Lagi
+                </button>
+            </div>
+
+        </div>
+    </div>
+
+    <script>
+        // --- Inisialisasi Canvas dan Konteks ---
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // UI Elements
+        const startMenu = document.getElementById('start-menu');
+        const gameOverMenu = document.getElementById('game-over-menu');
+        const scoreBoard = document.getElementById('score-board');
+        const scoreValue = document.getElementById('score-value');
+        const finalScore = document.getElementById('final-score');
+        const startBtn = document.getElementById('start-btn');
+        const restartBtn = document.getElementById('restart-btn');
+
+        // --- Konstanta Game ---
+        const GAME_WIDTH = canvas.width;
+        const GAME_HEIGHT = canvas.height;
+        const CAR_WIDTH = 50;
+        const CAR_HEIGHT = 90;
+        const LANE_WIDTH = GAME_WIDTH / 3;
+        
+        // --- Variabel State Game ---
+        let gameState = 'START'; // START, PLAYING, GAMEOVER
+        let score = 0;
+        let speedMultiplier = 1;
+        let frames = 0;
+        let animationId;
+
+        // Entitas
+        let player;
+        let obstacles = [];
+        let roadLines = [];
+
+        // Input
+        const keys = {
+            ArrowLeft: false,
+            ArrowRight: false
+        };
+
+        // Responsivitas Sentuhan (Mobile)
+        let touchLeft = false;
+        let touchRight = false;
+
+        // --- Kelas Objek Game ---
+
+        class Player {
+            constructor() {
+                this.width = CAR_WIDTH;
+                this.height = CAR_HEIGHT;
+                this.x = GAME_WIDTH / 2 - this.width / 2;
+                this.y = GAME_HEIGHT - this.height - 30;
+                this.speed = 6;
+                this.color = '#3b82f6'; // Blue-500
+            }
+
+            update() {
+                // Pergerakan Kiri
+                if (keys.ArrowLeft || touchLeft) {
+                    this.x -= this.speed;
+                }
+                // Pergerakan Kanan
+                if (keys.ArrowRight || touchRight) {
+                    this.x += this.speed;
+                }
+
+                // Batasan Layar
+                if (this.x < 10) this.x = 10;
+                if (this.x + this.width > GAME_WIDTH - 10) this.x = GAME_WIDTH - this.width - 10;
+            }
+
+            draw() {
+                drawCarShape(this.x, this.y, this.width, this.height, this.color, true);
+            }
+        }
+
+        class Obstacle {
+            constructor() {
+                this.width = CAR_WIDTH;
+                this.height = CAR_HEIGHT;
+                
+                // Pilih lajur secara acak (0, 1, atau 2)
+                const lane = Math.floor(Math.random() * 3);
+                // Tempatkan di tengah lajur
+                this.x = (lane * LANE_WIDTH) + (LANE_WIDTH / 2) - (this.width / 2);
+                
+                this.y = -this.height;
+                
+                // Kecepatan dasar rintangan ditambah sedikit variasi
+                this.speed = (5 + Math.random() * 2) * speedMultiplier;
+                
+                // Warna acak untuk rintangan
+                const colors = ['#ef4444', '#f59e0b', '#10b981', '#8b5cf6'];
+                this.color = colors[Math.floor(Math.random() * colors.length)];
+                this.passed = false;
+            }
+
+            update() {
+                this.y += this.speed;
+            }
+
+            draw() {
+                drawCarShape(this.x, this.y, this.width, this.height, this.color, false);
+            }
+        }
+
+        class RoadLine {
+            constructor(y) {
+                this.x1 = LANE_WIDTH - 5;
+                this.x2 = LANE_WIDTH * 2 - 5;
+                this.y = y;
+                this.width = 10;
+                this.height = 40;
+                this.speed = 7 * speedMultiplier;
+            }
+
+            update() {
+                this.speed = 7 * speedMultiplier; // Update kecepatan jika multiplier berubah
+                this.y += this.speed;
+                if (this.y > GAME_HEIGHT) {
+                    this.y = -this.height;
+                }
+            }
+
+            draw() {
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+                ctx.fillRect(this.x1, this.y, this.width, this.height);
+                ctx.fillRect(this.x2, this.y, this.width, this.height);
+            }
+        }
+
+        // --- Fungsi Penggambar ---
+
+        function drawCarShape(x, y, w, h, bodyColor, isPlayer) {
+            ctx.save();
+            ctx.translate(x, y);
+
+            // Jika musuh, putar mobil agar menghadap ke bawah
+            if (!isPlayer) {
+                ctx.translate(w, h);
+                ctx.rotate(Math.PI);
+            }
+
+            // Roda Kiri Atas
+            ctx.fillStyle = '#111';
+            ctx.fillRect(-5, 10, 10, 20);
+            // Roda Kanan Atas
+            ctx.fillRect(w - 5, 10, 10, 20);
+            // Roda Kiri Bawah
+            ctx.fillRect(-5, h - 30, 10, 20);
+            // Roda Kanan Bawah
+            ctx.fillRect(w - 5, h - 30, 10, 20);
+
+            // Badan Utama
+            ctx.fillStyle = bodyColor;
+            ctx.beginPath();
+            ctx.roundRect(0, 0, w, h, 10);
+            ctx.fill();
+
+            // Kaca Depan
+            ctx.fillStyle = '#9ca3af'; // gray-400
+            ctx.beginPath();
+            ctx.roundRect(5, 20, w - 10, 15, 3);
+            ctx.fill();
+
+            // Kaca Belakang
+            ctx.beginPath();
+            ctx.roundRect(5, h - 25, w - 10, 10, 2);
+            ctx.fill();
+
+            // Atap (Warna lebih gelap untuk kedalaman)
+            ctx.fillStyle = 'rgba(0,0,0,0.2)';
+            ctx.fillRect(10, 35, w - 20, h - 60);
+
+            // Lampu Depan
+            ctx.fillStyle = '#fef08a'; // yellow-200
+            ctx.beginPath();
+            ctx.arc(10, 5, 4, 0, Math.PI * 2);
+            ctx.arc(w - 10, 5, 4, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Lampu Belakang
+            ctx.fillStyle = '#ef4444'; // red-500
+            ctx.fillRect(5, h - 4, 10, 4);
+            ctx.fillRect(w - 15, h - 4, 10, 4);
+
+            ctx.restore();
+        }
+
+        // --- Logika Inti Game ---
+
+        function initGame() {
+            player = new Player();
+            obstacles = [];
+            roadLines = [];
+            score = 0;
+            speedMultiplier = 1;
+            frames = 0;
+            scoreValue.innerText = score;
+
+            // Inisialisasi Garis Jalan
+            for (let i = 0; i < GAME_HEIGHT; i += 80) {
+                roadLines.push(new RoadLine(i));
+            }
+        }
+
+        function handleObstacles() {
+            // Spawn rintangan baru
+            // Semakin tinggi skor, semakin cepat interval kemunculan
+            let spawnRate = Math.max(40, 100 - (score * 2)); 
+            if (frames % Math.floor(spawnRate) === 0) {
+                obstacles.push(new Obstacle());
+            }
+
+            for (let i = 0; i < obstacles.length; i++) {
+                let obs = obstacles[i];
+                obs.update();
+                obs.draw();
+
+                // Deteksi Tabrakan (AABB - Axis-Aligned Bounding Box)
+                // Mengurangi sedikit area hit box agar tidak terlalu sulit (toleransi)
+                const hitTolerance = 5;
+                if (
+                    player.x + hitTolerance < obs.x + obs.width - hitTolerance &&
+                    player.x + player.width - hitTolerance > obs.x + hitTolerance &&
+                    player.y + hitTolerance < obs.y + obs.height - hitTolerance &&
+                    player.y + player.height - hitTolerance > obs.y + hitTolerance
+                ) {
+                    gameOver();
+                }
+
+                // Tambah Skor jika rintangan terlewati
+                if (obs.y > player.y + player.height && !obs.passed) {
+                    score += 10;
+                    scoreValue.innerText = score;
+                    obs.passed = true;
+                    
+                    // Tingkatkan kecepatan perlahan
+                    if (score % 50 === 0) {
+                        speedMultiplier += 0.1;
+                    }
+                }
+
+                // Hapus rintangan jika sudah keluar layar
+                if (obs.y > GAME_HEIGHT) {
+                    obstacles.splice(i, 1);
+                    i--;
+                }
+            }
+        }
+
+        function drawBackground() {
+            // Gambar rumput pinggir jalan
+            ctx.fillStyle = '#22c55e'; // green-500
+            ctx.fillRect(0, 0, 15, GAME_HEIGHT);
+            ctx.fillRect(GAME_WIDTH - 15, 0, 15, GAME_HEIGHT);
+
+            // Garis pembatas jalan
+            ctx.fillStyle = '#cbd5e1'; // slate-300
+            ctx.fillRect(15, 0, 5, GAME_HEIGHT);
+            ctx.fillRect(GAME_WIDTH - 20, 0, 5, GAME_HEIGHT);
+        }
+
+        function gameLoop() {
+            if (gameState !== 'PLAYING') return;
+
+            // Bersihkan Canvas
+            ctx.clearRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+
+            drawBackground();
+
+            // Update dan Gambar Garis Jalan
+            roadLines.forEach(line => {
+                line.update();
+                line.draw();
+            });
+
+            player.update();
+            player.draw();
+
+            handleObstacles();
+
+            frames++;
+            animationId = requestAnimationFrame(gameLoop);
+        }
+
+        function startGame() {
+            initGame();
+            gameState = 'PLAYING';
+            startMenu.classList.add('hidden');
+            gameOverMenu.classList.add('hidden');
+            scoreBoard.classList.remove('hidden');
+            
+            // Fokuskan kembali game untuk input keyboard
+            window.focus();
+            
+            // Mulai loop
+            cancelAnimationFrame(animationId);
+            gameLoop();
+        }
+
+        function gameOver() {
+            gameState = 'GAMEOVER';
+            cancelAnimationFrame(animationId);
+            
+            // Efek getaran layar sederhana menggunakan CSS
+            canvas.style.transform = "translate(5px, 5px)";
+            setTimeout(() => { canvas.style.transform = "translate(-5px, -5px)"; }, 50);
+            setTimeout(() => { canvas.style.transform = "translate(5px, -5px)"; }, 100);
+            setTimeout(() => { canvas.style.transform = "translate(0, 0)"; }, 150);
+
+            finalScore.innerText = score;
+            scoreBoard.classList.add('hidden');
+            gameOverMenu.classList.remove('hidden');
+        }
+
+        // --- Event Listeners ---
+
+        // Keyboard Controls
+        window.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.ArrowLeft = true;
+            if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.ArrowRight = true;
+            
+            // Mencegah scroll saat pakai panah
+            if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].indexOf(e.key) > -1) {
+                e.preventDefault();
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.ArrowLeft = false;
+            if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.ArrowRight = false;
+        });
+
+        // Touch Controls untuk Smartphone
+        window.addEventListener('touchstart', (e) => {
+            if(gameState !== 'PLAYING') return;
+            // Dapatkan posisi sentuhan pertama
+            const touchX = e.touches[0].clientX;
+            const screenWidth = window.innerWidth;
+
+            if (touchX < screenWidth / 2) {
+                touchLeft = true;
+            } else {
+                touchRight = true;
+            }
+        }, {passive: false});
+
+        window.addEventListener('touchend', () => {
+            touchLeft = false;
+            touchRight = false;
+        });
+        
+        window.addEventListener('touchcancel', () => {
+            touchLeft = false;
+            touchRight = false;
+        });
+
+        // Button Controls
+        startBtn.addEventListener('click', startGame);
+        restartBtn.addEventListener('click', startGame);
+
+        // Render layar statis awal
+        initGame();
+        drawBackground();
+        roadLines.forEach(line => line.draw());
+        player.draw();
+
+    </script>
+</body>
+</html>
